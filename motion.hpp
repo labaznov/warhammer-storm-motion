@@ -13,6 +13,26 @@ struct Take {
     }
 };
 
+// Two harmonics of the original shoulder, elbow and glove trajectories.
+// The same cyclic fit is used on both sides of the splice in the take.
+struct Arc {
+    V center,cosine[2],sine[2];
+    explicit Arc(int bone){
+        for(int i=0;i<90;i++){
+            V p=capture[i][bone]*(1./90.);
+            center=center+p;
+            for(int j=0;j<2;j++){
+                double angle=tau*(j+1)*i/90.;
+                cosine[j]=cosine[j]+p*(2.*cos(angle));
+                sine[j]=sine[j]+p*(2.*sin(angle));
+            }
+        }
+    }
+    V operator()(double c,double s)const{
+        return center+cosine[0]*c+sine[0]*s+(cosine[1]*(c*c-s*s)+sine[1]*(2.*c*s))*.71;
+    }
+};
+
 // Time scale, phase offset in cycles and formation coordinates in metres.
 struct Pace {
     double tempo,offset,lane,depth;
@@ -58,7 +78,7 @@ struct Motion {
         double turn=-atan2(chest.z,chest.x);
         double lean=atan2(take(1).z,take(1).y);
         body=F{root}.ry(turn*start-.161*still+.041*sin(2.4*t+id))
-            .rx(.105+lean*run+.092*shock+.024*sin(t*3.1)).rz(atan2(chest.y,chest.x)*start);
+            .rx(.081+lean*run*.53+.082*shock+.024*sin(t*3.1)).rz(atan2(chest.y,chest.x)*start);
         face=body.at({take(2).x*.48*start,.723,.049}).ry(-.047*sin(t*4.1+id)-.72*turn*start+still*(.345-.098*glance))
             .rx(-.116*start+(.162-.092*glance)*still-.104*hold-.041*shock+.024*sin(t*5.2)).rz(-.04*sway*start-.044*still);
         lift=smooth(10.03,12.19,t)*(1.-smooth(13.45,14.93,t));
@@ -76,10 +96,10 @@ struct Motion {
             double rise=max(0.,heel.y+take(0).y-.083)*.953;
             double sole=.105*cos(angle)+max(.212*sin(angle),-.095*sin(angle));
             double y=max(sole,.105+rise*(1.-contact));
-            V moving=root+V{.70*heel.x+.067*k,y-height,heel.z*.849};
-            ankle[i]=mix(moving,V{lane+.103*k,y,progress+delay+off},contact);
+            V moving=root+V{.70*heel.x+.108*k,y-height,heel.z*.849};
+            ankle[i]=mix(moving,V{lane+.147*k,y,progress+delay+off},contact);
             boot[i]={angle,u,rise};
-            V hip=pelvis({k*.122,0,0});
+            V hip=pelvis({k*.157,0,0});
             // Roll forward through the ball. A smooth reach envelope keeps a
             // few degrees of knee flexion even on the longest follow-through.
             V diff=hip-ankle[i];
@@ -89,29 +109,35 @@ struct Motion {
             ankle[i].y+=shift;
             boot[i].x+=shift*4.74;
             V pole=take(b+1)-take(b);
-            knee[i]=bend(hip,ankle[i],pole+V{.036*k,0,.041},.453,.454);
-            shoulder[i]=body({k*.242,.463,.016});
-            // Transfer shoulder, elbow and fist directions onto the longer limbs.
-            V upper=unit(take(b+5)-take(b+4)+V{k*.048,0,.004});
-            V lower=unit(take(b+7)-take(b+5)+V{-.013*k,.035,.012});
-            V arm=shoulder[i]+upper*.324;
-            V palm=arm+lower*.31;
-            palm.x=k*max(.216,k*(palm.x-root.x))+root.x;
-            double rear=smooth(.19,-.02,palm.z-root.z);
-            palm.x+=k*.049*rear;
-            palm.z+=rear*.048;
-            double swing=clamp((take(b+7).z-.12)*4.,-1.,1.)*start;
+            knee[i]=bend(hip,ankle[i],pole+V{.059*k,0,.041},.453,.454);
+            shoulder[i]=body({k*.296,.463,.016});
+            // The gauntlet hangs from the torso until the runner pushes off.
+            static const Arc arcs[][3]={{Arc(7),Arc(8),Arc(10)},{Arc(15),Arc(16),Arc(18)}};
+            V joint=arcs[i][1](beat,sway),grip=arcs[i][2](beat,sway);
+            V upper=unit(joint-arcs[i][0](beat,sway)+V{k*.048,0,.004});
+            V lower=unit(grip-joint+V{-.013*k,.035,.012});
+            V swingpath=upper*.324+lower*.31;
+            swingpath.x=k*(.098+.033*tanh((k*swingpath.x-.074)*8.));
+            V rest=body({k*.397,-.024,.162});
+            V palm=mix(rest,shoulder[i]+mix(V{k*.096,-.283,.182},swingpath,.818),start);
+            double swing=tanh((grip.z-.12)*4.)*start;
             if(!id&&i==0){
                 double movement=smooth(9.72,10.66,t)*(1.-smooth(14.24,15.2,t));
-                V target=body({-.349-.115*lift,.227+.766*lift-.037*charge,.325+.094*sin(pi*lift)-.14*lift+.037*charge});
+                V target=body({-.373-.309*lift,.219+.735*lift-.019*charge,.372+.062*sin(pi*lift)-.263*lift+.024*charge});
                 double carry=smooth(3.13,3.54,t);
-                palm=mix(body({-.332,-.057+.263*carry+.066*swing*carry,.19+.139*carry+.059*swing}),target,movement);
+                palm=mix(body({-.377,.014+.11*carry+.043*swing*carry,.24+.171*carry+.052*swing}),target,movement);
             }
-            if(id==1&&i==1)palm=body({.359,.321+.032*swing,.317});
+            if(id==1&&i==1)palm=body({.446,.321+.032*swing,.317});
             bool loaded=(!id&&i==0)||(id==1&&i==1);
-            V axis=loaded?V{k*.49,-.86,-1.}:upper+V{.14*k,-.05,-.09};
+            V polearm=mix(body.dir({k*.36,-.67,-.94}),upper+V{.14*k,-.05,-.09},start);
+            V axis=loaded?body.dir({k*.49,-.86,-1.}):polearm;
+            lower=mix(body.dir({-.08*k,-.44,.896}),lower,start);
             elbow[i]=bend(shoulder[i],palm,axis,.324,.31);
-            hand[i]=F{palm}.ry(-k*.21).rx(.06+.059*sin(t*6+id)-(loaded?.125*lift:.32*lower.y));
+            hand[i]=F{palm}.ry(-k*.21).rx(.06+(.013+.022*start)*sin(t*6+id)-(loaded?.125*lift:.32*lower.y));
+            if(!loaded){
+                double unloaded=clamp(.19+.28*lower.z,.06,.47);
+                hand[i]=hand[i].rz(k*unloaded).rx(-.14*lower.z).ry(k*.41);
+            }
             if(id==1&&i==1)hand[i]=hand[i].rz(-.050*sin(4*t)+.134).rx(-.183);
         }
     }

@@ -19,4 +19,11 @@ int main(){
         }
         assert(height>.402);
     }
+    // Storm 2 §2. The hand path closes smoothly on both sides of the splice.
+    Arc glove(10);
+    V a=glove(cos(-.001),sin(-.001));
+    V b=glove(cos(.001),sin(.001));
+    assert(len(a-b)<.002);
+    Motion run(7.43,0);
+    assert(len(run.ankle[0]-run.ankle[1])>.13);
 }
